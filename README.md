@@ -1,22 +1,36 @@
-# APAC Quant Trading Hackathon: BNB/USD Algorithmic Bot
+# HK vs. Australia vs. India Quant Trading Hackathon: BNB/USD Bot
+
+**Result:** team *Rhaegar* placed in the **top 40% of participating teams** on composite return metrics ([certificate](certificate.png)).
+Organised by Roostoo and the HKU Quantitative Research Society, sponsored by Susquehanna.
 
 ## Overview
-This repository contains the deployment codebase for an automated quantitative trading bot competing in the APAC Quant Trading Hackathon. It executes a dynamically sized, mean-reversion strategy on the BNB/USD pair via the Roostoo mock exchange backend.
 
-## Strategy Architecture
-* **Baseline:** 60-period Simple Moving Average (SMA) calculated on a rolling 1-minute timeframe.
-* **Execution Thresholds:** 
-  * **Buy:** Price drops $\ge$ 1% below the 60-period SMA.
-  * **Sell:** Price rises $\ge$ 1% above the 60-period SMA.
-* **Risk & Sizing Logic:** 
-  * Deploys exactly 50% of available USD liquidity per buy signal.
-  * **Exposure Lock:** Hard limit of < 1.0 BNB inventory to prevent capital bleed and over-accumulation during sustained macro downtrends.
+A mean-reversion bot that traded BNB/USD live on the Roostoo mock exchange for the length of the competition, running 24/7 on AWS EC2.
 
-## Infrastructure & Deployment
-* **Environment:** AWS EC2 instance running in a detached `tmux` session for 24/7 high-availability.
-* **Fault Tolerance:** Built-in exception handling for API connection resets (e.g., `ConnectionResetError(104)`) and defensive dictionary extraction for empty wallet states.
-* **Dependencies:** `pandas`, `requests`, `numpy`.
+## Strategy
 
-## Execution
+- **Baseline:** 60-period simple moving average of 1-minute prices, built in memory by polling the ticker every 60 seconds.
+- **Buy:** price at least 1% below the SMA → spend 50% of free USD.
+- **Sell:** price at least 1% above the SMA → sell all free BNB.
+- Trades are counted per day, with the day rolling over at midnight Hong Kong time to match the exchange.
+
+## Infrastructure
+
+- **Deployment:** AWS EC2, detached `tmux` session for 24/7 uptime.
+- **Fault tolerance:** every loop iteration is wrapped in exception handling, so API errors such as `ConnectionResetError(104)` are logged and the bot retries after 10 seconds instead of crashing.
+- **Secrets:** API key and secret are read from environment variables, never stored in code.
+
+## Run
+
 ```bash
+pip install -r requirements.txt
+export API_KEY=...  SECRET=...
 python3 Trading_Bot.py
+```
+
+## Limitations and what I'd change
+
+- No stop loss and no inventory cap: in a long downtrend the bot keeps buying with half of the remaining cash on every signal.
+- The price history lives in memory, so a restart needs 60 minutes of warm-up before trading again.
+- Fixed 1% bands: a volatility-scaled band (e.g. a z-score on rolling std) would adapt better across calm and volatile hours.
+- Next step: replay recorded ticks in a backtest to tune the band width and position sizing.
