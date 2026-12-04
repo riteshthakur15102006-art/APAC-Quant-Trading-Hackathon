@@ -7,6 +7,7 @@ import hmac
 import time
 import pandas as pd
 import os
+import math
 from datetime import datetime, timezone, timedelta
 
 # PRODUCTION KEYS - Ensure these are your real Roostoo API keys for the Oct 4 launch
@@ -18,6 +19,14 @@ BASE_URL = "https://mock-api.roostoo.com"
 RISK_PERCENTAGE = 0.50  # Risk 50% of available USD per buy
 BUY_DEVIATION = 0.99    # Buy at 1% below the 60-min average
 SELL_DEVIATION = 1.01   # Sell at 1% above the 60-min average
+MAX_BNB_INVENTORY = 1.0  # Never hold more than this much BNB
+REQUEST_TIMEOUT = 10     # Seconds before an API call is abandoned
+
+
+def floor_qty(qty, decimals=4):
+    """Round a quantity down so we never ask to trade more than we hold or can afford."""
+    factor = 10 ** decimals
+    return math.floor(qty * factor) / factor
 
 def generate_signature(params):
     query_string = '&'.join(["{}={}".format(k, params[k]) for k in sorted(params.keys())])
@@ -29,7 +38,7 @@ def get_ticker(pair=None):
     payload = {"timestamp": int(time.time())}
     if pair:
         payload["pair"] = pair
-    r = requests.get(BASE_URL + "/v3/ticker", params=payload)
+    r = requests.get(BASE_URL + "/v3/ticker", params=payload, timeout=REQUEST_TIMEOUT)
     return r.json()
 
 def get_balance():
@@ -37,7 +46,8 @@ def get_balance():
     r = requests.get(
         BASE_URL + "/v3/balance",
         params=payload,
-        headers={"RST-API-KEY": API_KEY, "MSG-SIGNATURE": generate_signature(payload)}
+        headers={"RST-API-KEY": API_KEY, "MSG-SIGNATURE": generate_signature(payload)},
+        timeout=REQUEST_TIMEOUT,
     )
     return r.json()
 
@@ -57,7 +67,8 @@ def place_order(coin, side, qty, price=None):
     r = requests.post(
         BASE_URL + "/v3/place_order",
         data=payload,
-        headers={"RST-API-KEY": API_KEY, "MSG-SIGNATURE": generate_signature(payload)}
+        headers={"RST-API-KEY": API_KEY, "MSG-SIGNATURE": generate_signature(payload)},
+        timeout=REQUEST_TIMEOUT,
     )
     return r.status_code == 200
 
@@ -86,8 +97,9 @@ if __name__ == '__main__':
             # Wait until the bot has 60 full minutes of data before executing
             if len(price_history) == 60:
                 wallet = get_balance()
-                usd_free = float(wallet["SpotWallet"]["USD"]["Free"])
-                bnb_free = float(wallet["SpotWallet"]["BNB"]["Free"])
+                spot = wallet.get("SpotWallet", {})
+                usd_free = float(spot.get("USD", {}).get("Free", 0))
+                bnb_free = float(spot.get("BNB", {}).get("Free", 0))
                 
                 now_hkt = datetime.now(hkt_offset)
                 
@@ -103,7 +115,10 @@ if __name__ == '__main__':
                 # --- DYNAMIC BUY LOGIC ---
                 if current_price < (rolling_mean * BUY_DEVIATION) and usd_free > 10:
                     usd_to_spend = usd_free * RISK_PERCENTAGE
-                    trade_qty = round(usd_to_spend / current_price, 4)
+                    # Cap the order so total inventory stays under MAX_BNB_INVENTORY
+                    room = max(MAX_BNB_INVENTORY - bnb_free, 0)
+                    trade_qty = floor_qty(min(usd_to_spend / current_price, room))
+                    usd_to_spend = trade_qty * current_price
                     
                     if trade_qty > 0.01:
                         print(f"[{now_hkt.strftime('%H:%M:%S')} HKT] 🟢 Signal BUY. Investing ${usd_to_spend:.2f} for {trade_qty} BNB.")
@@ -112,7 +127,7 @@ if __name__ == '__main__':
 
                 # --- DYNAMIC SELL LOGIC ---
                 elif current_price > (rolling_mean * SELL_DEVIATION) and bnb_free >= 0.01:
-                    trade_qty = round(bnb_free, 4)
+                    trade_qty = floor_qty(bnb_free)
                     print(f"[{now_hkt.strftime('%H:%M:%S')} HKT] 🔴 Signal SELL. Liquidating {trade_qty} BNB.")
                     if place_order("BNB", "SELL", trade_qty):
                         daily_trade_count += 1

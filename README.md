@@ -18,6 +18,7 @@ A mean-reversion bot that traded BNB/USD live on the Roostoo mock exchange for t
 
 - **Deployment:** AWS EC2, detached `tmux` session for 24/7 uptime.
 - **Fault tolerance:** every loop iteration is wrapped in exception handling, so API errors such as `ConnectionResetError(104)` are logged and the bot retries after 10 seconds instead of crashing.
+- **Timeouts:** every API call has a 10-second timeout so a hung connection cannot freeze the loop.
 - **Secrets:** API key and secret are read from environment variables, never stored in code.
 
 ## Run
@@ -30,7 +31,8 @@ python3 Trading_Bot.py
 
 ## Limitations and what I'd change
 
-- No stop loss and no inventory cap: in a long downtrend the bot keeps buying with half of the remaining cash on every signal.
+- **Inventory cap:** never holds more than 1.0 BNB (`MAX_BNB_INVENTORY`), so a long downtrend cannot drain all the cash.
+- No stop loss yet: a position bought before a crash is held until price returns above the band.
 - The price history lives in memory, so a restart needs 60 minutes of warm-up before trading again.
 - Fixed 1% bands: a volatility-scaled band (e.g. a z-score on rolling std) would adapt better across calm and volatile hours.
 - Next step: replay recorded ticks in a backtest to tune the band width and position sizing.
